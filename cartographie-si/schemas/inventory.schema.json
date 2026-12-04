@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cartosi.local/schemas/inventory.schema.json",
+  "title": "CartoSI — inventaire du SI",
+  "type": "object",
+  "required": ["version", "environnements", "equipes", "composants"],
+  "properties": {
+    "version": { "const": 1 },
+    "environnements": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "equipes": { "type": "array", "items": { "type": "string" } },
+    "composants": { "type": "array", "items": { "$ref": "#/$defs/composant" } },
+    "configs": { "type": "array", "items": { "$ref": "#/$defs/config" } },
+    "flux": { "type": "array", "items": { "$ref": "#/$defs/flux" } },
+    "risques": { "type": "array", "items": { "$ref": "#/$defs/risque" } },
+    "couts": { "type": "array", "items": { "$ref": "#/$defs/cout" } }
+  },
+  "$defs": {
+    "composant": {
+      "type": "object",
+      "required": ["id", "nom", "type", "environnement", "equipe", "criticite"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "nom": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["service", "api", "database", "queue", "cache", "storage", "lb", "saas", "script"] },
+        "environnement": { "type": "string" },
+        "equipe": { "type": "string" },
+        "hebergeur": { "type": "string" },
+        "criticite": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "dependances": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "api": {
+          "type": "object",
+          "required": ["url", "auth"],
+          "properties": {
+            "url": { "type": "string" },
+            "spec": { "type": "string" },
+            "auth": { "enum": ["none", "apikey", "oauth2", "mtls"] },
+            "exposee_publiquement": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": ["id", "composant", "chemin", "statut"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "composant": { "type": "string" },
+        "chemin": { "type": "string" },
+        "format": { "type": "string" },
+        "version": { "type": "string" },
+        "statut": { "enum": ["draft", "review", "approved", "deployed"] },
+        "checksum": { "type": "string" },
+        "contenu": { "type": "string" }
+      }
+    },
+    "flux": {
+      "type": "object",
+      "required": ["id", "source", "destination", "protocole"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "source": { "type": "string" },
+        "destination": { "type": "string" },
+        "protocole": { "type": "string" },
+        "donnees": { "type": "string" },
+        "classification": { "enum": ["public", "interne", "confidentiel", "pii"] }
+      }
+    },
+    "risque": {
+      "type": "object",
+      "required": ["id", "composant", "titre", "probabilite", "impact", "statut"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "composant": { "type": "string" },
+        "titre": { "type": "string", "minLength": 1 },
+        "categorie": { "enum": ["confidentialite", "integrite", "disponibilite", "conformite"] },
+        "probabilite": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "impact": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "statut": { "enum": ["ouvert", "mitige", "accepte", "ferme"] },
+        "mesures": { "type": "array", "items": { "type": "string" } },
+        "plan": { "type": "string" }
+      }
+    },
+    "cout": {
+      "type": "object",
+      "required": ["id", "composant", "nature", "montant_mensuel", "devise"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "composant": { "type": "string" },
+        "nature": { "enum": ["compute", "storage", "reseau", "licence", "saas", "humain"] },
+        "montant_mensuel": { "type": "number", "minimum": 0 },
+        "devise": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "source": { "type": "string" }
+      }
+    }
+  }
+}
