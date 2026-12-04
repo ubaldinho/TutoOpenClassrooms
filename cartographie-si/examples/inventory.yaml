@@ -1,0 +1,273 @@
+version: 1
+
+environnements: [dev, staging, prod]
+equipes: [platform, data, bizdev]
+
+composants:
+  - id: front-web
+    nom: Front web client
+    type: service
+    environnement: prod
+    equipe: platform
+    hebergeur: aws/eu-west-3
+    criticite: 1
+    description: Application React servie par nginx, point d'entrée des clients.
+    tags: [rgpd]
+    dependances: [api-orders]
+
+  - id: api-orders
+    nom: API Commandes
+    type: api
+    environnement: prod
+    equipe: platform
+    hebergeur: aws/eu-west-3
+    criticite: 1
+    description: API REST de gestion des commandes.
+    api:
+      url: https://api.exemple.fr/v1/orders
+      spec: repos/api-orders/openapi.yaml
+      auth: oauth2
+      exposee_publiquement: true
+    dependances: [db-orders, queue-traitement]
+
+  - id: api-billing
+    nom: API Facturation
+    type: api
+    environnement: prod
+    equipe: bizdev
+    hebergeur: aws/eu-west-3
+    criticite: 2
+    description: API de facturation, consommée en interne.
+    api:
+      url: https://billing.internal.exemple.fr/v1
+      spec: repos/api-billing/openapi.yaml
+      auth: mtls
+      exposee_publiquement: false
+    dependances: [db-billing]
+
+  - id: db-orders
+    nom: Base commandes
+    type: database
+    environnement: prod
+    equipe: data
+    hebergeur: aws/eu-west-3
+    criticite: 1
+    description: PostgreSQL stockant commandes et clients.
+    tags: [rgpd, pci-dss]
+
+  - id: db-billing
+    nom: Base facturation
+    type: database
+    environnement: prod
+    equipe: bizdev
+    hebergeur: aws/eu-west-3
+    criticite: 2
+
+  - id: queue-traitement
+    nom: File de traitement asynchrone
+    type: queue
+    environnement: prod
+    equipe: platform
+    hebergeur: aws/eu-west-3
+    criticite: 2
+    dependances: [worker-notifications]
+
+  - id: worker-notifications
+    nom: Worker notifications
+    type: service
+    environnement: prod
+    equipe: platform
+    hebergeur: aws/eu-west-3
+    criticite: 3
+    description: Consomme la file et appelle le SaaS d'e-mails.
+    dependances: [saas-email]
+
+  - id: saas-email
+    nom: SaaS e-mails transactionnels
+    type: saas
+    environnement: prod
+    equipe: platform
+    hebergeur: saas/externe
+    criticite: 3
+    description: Envoi des e-mails de confirmation de commande.
+
+  - id: api-orders-staging
+    nom: API Commandes (staging)
+    type: api
+    environnement: staging
+    equipe: platform
+    hebergeur: aws/eu-west-3
+    criticite: 4
+    api:
+      url: https://staging-api.exemple.fr/v1/orders
+      spec: repos/api-orders/openapi.yaml
+      auth: apikey
+      exposee_publiquement: true
+
+configs:
+  - id: nginx-prod
+    composant: front-web
+    chemin: /etc/nginx/nginx.conf
+    format: nginx
+    version: "1.4.2"
+    statut: deployed
+    checksum: sha256:1a2b3c4d
+    contenu: |
+      server {
+        listen 443 ssl;
+        server_name www.exemple.fr;
+        location / { proxy_pass http://api-orders; }
+      }
+
+  - id: api-orders-prod
+    composant: api-orders
+    chemin: repos/api-orders/config/prod.yaml
+    format: yaml
+    version: "2.0.1"
+    statut: approved
+    contenu: |
+      rate_limit: 100/min
+      log_level: info
+
+  - id: cfg-api-orders-staging
+    composant: api-orders-staging
+    chemin: repos/api-orders/config/staging.yaml
+    format: yaml
+    version: "2.1.0-draft"
+    statut: review
+    contenu: |
+      rate_limit: 1000/min
+      debug: true
+
+flux:
+  - id: flux-front-orders
+    source: front-web
+    destination: api-orders
+    protocole: https
+    donnees: "sessions, paniers"
+    classification: interne
+
+  - id: flux-orders-db
+    source: api-orders
+    destination: db-orders
+    protocole: postgres/tcp
+    donnees: "commandes, clients"
+    classification: pii
+
+  - id: flux-billing-db
+    source: api-billing
+    destination: db-billing
+    protocole: postgres/tcp
+    donnees: "factures"
+    classification: confidentiel
+
+  - id: flux-orders-queue
+    source: api-orders
+    destination: queue-traitement
+    protocole: amqp/tls
+    donnees: "événements de commande"
+    classification: interne
+
+  - id: flux-worker-email
+    source: worker-notifications
+    destination: saas-email
+    protocole: https
+    donnees: "adresses e-mail, contenus"
+    classification: pii
+
+risques:
+  - id: risk-orders-bruteforce
+    composant: api-orders
+    titre: "Force brute sur /login"
+    categorie: confidentialite
+    probabilite: 3
+    impact: 4
+    statut: ouvert
+    mesures: ["rate limiting 100/min"]
+    plan: "Ajouter une MFA sur les comptes sensibles (EPIC-42)"
+
+  - id: risk-db-orders-backup
+    composant: db-orders
+    titre: "Sauvegardes non chiffrées"
+    categorie: integrite
+    probabilite: 2
+    impact: 5
+    statut: mitige
+    mesures: ["chiffrement au repos activé", "test de restauration mensuel"]
+
+  - id: risk-saas-email-rgpd
+    composant: saas-email
+    titre: "Données personnelles chez un tiers sans DPA à jour"
+    categorie: conformite
+    probabilite: 2
+    impact: 4
+    statut: ouvert
+    mesures: []
+    plan: "Renouveler le DPA avec le fournisseur"
+
+  - id: risk-staging-apikey
+    composant: api-orders-staging
+    titre: "Clé API statique sur un environnement exposé"
+    categorie: confidentialite
+    probabilite: 5
+    impact: 4
+    statut: ouvert
+    mesures: []
+    plan: "Basculer sur oauth2 comme en prod"
+
+couts:
+  - id: cost-front-web
+    composant: front-web
+    nature: compute
+    montant_mensuel: 85.00
+    devise: EUR
+    source: "AWS Cost Explorer 2025-05"
+
+  - id: cost-api-orders
+    composant: api-orders
+    nature: compute
+    montant_mensuel: 240.00
+    devise: EUR
+    source: "AWS Cost Explorer 2025-05"
+
+  - id: cost-api-billing
+    composant: api-billing
+    nature: compute
+    montant_mensuel: 120.00
+    devise: EUR
+    source: "AWS Cost Explorer 2025-05"
+
+  - id: cost-db-orders
+    composant: db-orders
+    nature: storage
+    montant_mensuel: 420.00
+    devise: EUR
+    source: "AWS Cost Explorer 2025-05"
+
+  - id: cost-db-billing
+    composant: db-billing
+    nature: storage
+    montant_mensuel: 180.00
+    devise: EUR
+    source: "AWS Cost Explorer 2025-05"
+
+  - id: cost-queue
+    composant: queue-traitement
+    nature: compute
+    montant_mensuel: 60.00
+    devise: EUR
+    source: "AWS Cost Explorer 2025-05"
+
+  - id: cost-worker
+    composant: worker-notifications
+    nature: compute
+    montant_mensuel: 45.00
+    devise: EUR
+    source: "AWS Cost Explorer 2025-05"
+
+  - id: cost-saas-email
+    composant: saas-email
+    nature: saas
+    montant_mensuel: 130.00
+    devise: EUR
+    source: "Facture fournisseur 2025-05"
